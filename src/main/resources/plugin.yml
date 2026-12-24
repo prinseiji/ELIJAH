@@ -1,0 +1,11 @@
+name: ElijahBoss
+version: 0.3.0
+main: boss.elijah.ElijahPlugin
+api-version: '26.3'
+commands:
+  elijah:
+    usage: /elijah summon <player> [ready|rush] [hard]  OR  /elijah dismiss <player|all>
+    permission: elijah.admin
+permissions:
+  elijah.admin:
+    default: op
