@@ -7,6 +7,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.block.Block;
 import org.bukkit.block.Lidded;
 import org.bukkit.*;
@@ -86,7 +87,7 @@ final class Fight {
                     .addProperty(new ProfileProperty("textures", value, signature)).build());
             }
         });
-        Bukkit.broadcast(Component.text("xX_ELIJ4H_Xx joined the game", NamedTextColor.YELLOW));
+        announce(Component.text("xX_ELIJ4H_Xx joined the game", NamedTextColor.YELLOW));
         say("join");
         voice("summon");
         if (intro) {
@@ -118,8 +119,19 @@ final class Fight {
         return phaseTwo ? "Elijah" : "xX_ELIJ4H_Xx";
     }
 
+    /** Shows a message in game and, if DiscordSRV is running, in Discord too. */
+    private void announce(Component message) {
+        Bukkit.broadcast(message);
+        if (plugin.getConfig().getBoolean("discord-relay", true)
+                && Bukkit.getPluginManager().isPluginEnabled("DiscordSRV")) {
+            String plain = PlainTextComponentSerializer.plainText().serialize(message)
+                .replace("_", "\\_").replace("@", "");
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "discordsrv broadcast " + plain);
+        }
+    }
+
     private void chat(String text) {
-        Bukkit.broadcast(Component.text("<" + name() + "> " + text));
+        announce(Component.text("<" + name() + "> " + text));
     }
 
     private void say(String key) {
@@ -289,7 +301,7 @@ final class Fight {
                 // Totem pop: particles and sound only.
                 boss.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, boss.getLocation().add(0, 1, 0), 60, 0.4, 0.8, 0.4, 0.3);
                 becomePhaseTwo(1.0); // plays the totem sound
-                Bukkit.broadcast(Component.text("[Server: Made Elijah a server operator]", NamedTextColor.GRAY, TextDecoration.ITALIC));
+                announce(Component.text("[Server: Made Elijah a server operator]", NamedTextColor.GRAY, TextDecoration.ITALIC));
                 armor("NETHERITE");
                 hold(Material.NETHERITE_SWORD);
             }
@@ -366,7 +378,7 @@ final class Fight {
         if (plugin.getConfig().getBoolean("blast-kills", true)) {
             for (Player p : nearby(30)) p.damage(100000); // no attacker, so a shield cannot block it
         }
-        Bukkit.broadcast(Component.text("Elijah left the game", NamedTextColor.YELLOW));
+        announce(Component.text("Elijah left the game", NamedTextColor.YELLOW));
         remove();
     }
 
@@ -376,7 +388,7 @@ final class Fight {
     }
 
     private void leave() {
-        Bukkit.broadcast(Component.text(name() + " left the game", NamedTextColor.YELLOW));
+        announce(Component.text(name() + " left the game", NamedTextColor.YELLOW));
         remove();
     }
 
@@ -690,7 +702,7 @@ final class Fight {
         say("lost");
         voice("death");
         if (phaseTwo) voice("death_voice");
-        Bukkit.broadcast(Component.text(name() + " left the game", NamedTextColor.YELLOW));
+        announce(Component.text(name() + " left the game", NamedTextColor.YELLOW));
         if (plugin.getConfig().getBoolean("drop-loot", true) && boss.getKiller() != null) {
             e.getDrops().add(worn(Material.MACE, null));
             if (phaseTwo) {
