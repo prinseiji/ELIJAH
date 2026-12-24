@@ -23,6 +23,8 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scoreboard.Scoreboard;
+import org.bukkit.scoreboard.Team;
 import org.bukkit.util.Vector;
 
 /** One Elijah fight. Numbers come from the mod's Tuning.java unless noted. */
@@ -43,8 +45,11 @@ final class Fight {
     private String track;
     private int trackLeft;
     private final Set<UUID> listeners = new HashSet<>();
-    private int timer, hits, apples = 3, idle, barrageIn = 400, slamsLeft;
-    private boolean phaseTwo, stun, burst;
+    int hits;
+    private final Moves moves;
+    private int timer, apples = 3, idle, barrageIn = 400, slamsLeft;
+    boolean phaseTwo;
+    private boolean stun, burst;
     private double peakY;
 
     private static final class Mark {
@@ -72,6 +77,8 @@ final class Fight {
             z.getAttribute(Attribute.SPAWN_REINFORCEMENTS).setBaseValue(0);
             z.setHealth(health);
         });
+        Bukkit.getMobGoals().removeAllGoals(boss);
+        moves = new Moves(this);
         body = at.getWorld().spawn(at, Mannequin.class, m -> {
             m.setPersistent(false);
             m.setImmovable(true);
@@ -155,7 +162,7 @@ final class Fight {
     }
 
     /** A sound at the fighter, heard by anyone near. */
-    private void voice(String id) {
+    void voice(String id) {
         boss.getWorld().playSound(boss.getLocation(), "elijah:" + id, SoundCategory.HOSTILE, 2f, 1f);
     }
 
@@ -408,7 +415,7 @@ final class Fight {
         boss.getAttribute(Attribute.ARMOR_TOUGHNESS).setBaseValue(tier.equals("NETHERITE") ? 12 : 8);
     }
 
-    private void hold(Material m) {
+    void hold(Material m) {
         body.getEquipment().setItemInMainHand(new ItemStack(m));
     }
 
@@ -433,6 +440,9 @@ final class Fight {
     /** Everything except the fighter itself, which is left alone while it is dying. */
     private void cleanup() {
         stopMusic();
+        moves.cleanup();
+        if (water != null) plugin.unplace(water);
+        water = null;
         clearBlocks();
         fakes.forEach(e -> { plugin.props.remove(e.getUniqueId()); e.remove(); });
         fakes.clear();
@@ -457,7 +467,13 @@ final class Fight {
         music(target);
         bar.removeAll();
         nearby(48).forEach(bar::addPlayer);
+        bar.setTitle(name() + (moves.stock() > 0 ? "  " + "✦".repeat(moves.stock()) : ""));
         bar.setProgress(Math.clamp(boss.getHealth() / boss.getAttribute(Attribute.MAX_HEALTH).getValue(), 0.0, 1.0));
+        boss.setFireTicks(0);
+        body.setFireTicks(0);
+        moves.tickRockets();
+        tickWater();
+        outline();
         sync();
         timer++;
         eatCooldown--;
@@ -475,14 +491,12 @@ final class Fight {
             tickBlast();
             return boss.isValid();
         }
-        if (!here) return true;
-        boss.setTarget(target);
+        if (!here || !target.getWorld().equals(boss.getWorld())) return true; // waiting to pearl across
         running = state == State.SWORD && target.getLocation().distanceSquared(boss.getLocation()) > 16 * 16 ? running + 1 : 0;
         if (running > 60 && runCooldown <= 0) {
             runCooldown = gap();
             if (bothers()) say("running");
         }
-        if (--barrageIn <= 0 && state == State.SWORD) barrage(target);
 
         switch (state) {
             case INTRO -> tickIntro();
@@ -500,11 +514,13 @@ final class Fight {
                     hold(Material.GOLDEN_APPLE);
                     boss.setAI(false);
                     go(State.EATING);
-                } else if (timer >= (phaseTwo ? 110 : 220) || hits >= (phaseTwo ? 2 : 4)) {
+                } else if (!moves.busy() && (timer >= (phaseTwo ? 110 : 220) || hits >= (phaseTwo ? 2 : 4))) {
                     stun = ThreadLocalRandom.current().nextFloat() < (target.isBlocking() ? 0.7f : phaseTwo ? 0.6f : 0.35f);
                     burst = stun && ThreadLocalRandom.current().nextFloat() < 0.3f;
                     slamsLeft = burst ? 3 : 1;
                     windup();
+                } else {
+                    moves.tick(target);
                 }
             }
             case WINDUP -> {
@@ -524,6 +540,11 @@ final class Fight {
                     Vector flat = v.clone().setY(0).add(to.normalize().multiply(0.09));
                     if (flat.length() > 0.7) flat.normalize().multiply(0.7);
                     boss.setVelocity(flat.setY(v.getY()));
+                }
+                if (water == null && timer > 5 && boss.getVelocity().getY() < -0.2
+                        && peakY - boss.getLocation().getY() > 5
+                        && boss.getWorld().getEnvironment() != org.bukkit.World.Environment.NETHER) {
+                    clutch();
                 }
                 if (timer > 5 && (boss.isOnGround() || boss.isInWater() || timer > 100)) land();
             }
@@ -550,7 +571,46 @@ final class Fight {
         return true;
     }
 
+    Material sword() {
+        return phaseTwo ? Material.NETHERITE_SWORD : Material.DIAMOND_SWORD;
+    }
+
+    double maxHealth() {
+        return boss.getAttribute(Attribute.MAX_HEALTH).getValue();
+    }
+
+    double hitMult() {
+        return mult() * (hard ? (phaseTwo ? 1.15 : 1.05) : 1.0);
+    }
+
+    /** After an air shot he comes down with the mace. */
+    void dive() {
+        stun = false;
+        slamsLeft = 1;
+        hold(Material.MACE);
+        peakY = boss.getLocation().getY();
+        go(State.AIR);
+    }
+
+    /** Java only: red before a stun slam, orange when burnt out, teal in phase two. */
+    private void outline() {
+        NamedTextColor color = moves.warning() || (stun && (state == State.WINDUP || state == State.AIR)) ? NamedTextColor.RED
+            : state == State.EXHAUSTED ? NamedTextColor.GOLD
+            : phaseTwo ? NamedTextColor.DARK_AQUA : null;
+        body.setGlowing(color != null);
+        if (color == null) return;
+        Scoreboard board = Bukkit.getScoreboardManager().getMainScoreboard();
+        String id = "elijah_" + color;
+        Team team = board.getTeam(id);
+        if (team == null) {
+            team = board.registerNewTeam(id);
+            team.color(color);
+        }
+        if (!team.hasEntity(body)) team.addEntity(body);
+    }
+
     private void go(State next) {
+        if (next != State.SWORD && next != State.AIR) moves.reset();
         state = next;
         timer = 0;
     }
@@ -563,10 +623,36 @@ final class Fight {
     }
 
     private void windup() {
+        moves.reset();
         hold(Material.MACE);
         voice(stun ? "stun" : "wind");
         if (stun) voice("warning");
         go(State.WINDUP);
+    }
+
+    private Block water;
+    private int waterTicks;
+
+    private void clutch() {
+        Block b = boss.getLocation().getBlock();
+        for (int i = 0; i < 3; i++, b = b.getRelative(0, -1, 0)) {
+            if (b.getType().isAir() && b.getRelative(0, -1, 0).getType().isSolid()) {
+                water = b;
+                waterTicks = 12;
+                hold(Material.WATER_BUCKET);
+                plugin.place(b, Material.WATER);
+                b.getWorld().playSound(b.getLocation(), Sound.ITEM_BUCKET_EMPTY, 1f, 1f);
+                return;
+            }
+        }
+    }
+
+    private void tickWater() {
+        if (water == null || --waterTicks > 0) return;
+        water.getWorld().playSound(water.getLocation(), Sound.ITEM_BUCKET_FILL, 1f, 1f);
+        plugin.unplace(water);
+        water = null;
+        if (state == State.SWORD && !moves.busy()) hold(sword());
     }
 
     private void land() {
@@ -576,11 +662,15 @@ final class Fight {
         boolean connected = false;
         for (Player p : nearby(radius)) {
             if (!stun && !boss.hasLineOfSight(p)) continue;
+            if (!stun && p.isBlocking()) {
+                p.getWorld().playSound(p.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1f);
+                continue;
+            }
             if (stun && p.isBlocking()) {
                 p.clearActiveItem();
                 p.setCooldown(Material.SHIELD, 100);
             }
-            p.damage(damage, boss);
+            strike(p, damage, 0.38);
             connected = true;
             Vector push = p.getLocation().toVector().subtract(boss.getLocation().toVector()).setY(0);
             if (push.lengthSquared() > 0.01) p.setVelocity(push.normalize().multiply(1.1).setY(0.4));
@@ -638,11 +728,23 @@ final class Fight {
         }
     }
 
+    private double intended, pierce;
+
+    /** A hit for a set amount on any difficulty, ignoring part of the armor like Breach. */
+    void strike(Player p, double damage, double ignore) {
+        intended = damage;
+        pierce = ignore;
+        p.damage(damage, boss);
+        intended = 0;
+    }
+
+    @SuppressWarnings("deprecation")
     void onAttack(EntityDamageByEntityEvent e) {
-        if (state == State.SWORD) {
-            hits++;
-            body.swingMainHand();
-            e.setDamage((phaseTwo ? 9.0 : 8.0) * mult() * (hard ? (phaseTwo ? 1.15 : 1.05) : 1.0));
+        if (intended <= 0) return;
+        e.setDamage(intended);
+        if (e.isApplicable(EntityDamageEvent.DamageModifier.ARMOR)) {
+            e.setDamage(EntityDamageEvent.DamageModifier.ARMOR,
+                e.getDamage(EntityDamageEvent.DamageModifier.ARMOR) * (1 - pierce));
         }
     }
 
@@ -662,6 +764,12 @@ final class Fight {
             resume();
             return;
         }
+        if (state == State.SWORD && e instanceof EntityDamageByEntityEvent by && by.getDamager() instanceof Player attacker
+                && moves.blocks(attacker, e.getDamage())) {
+            e.setCancelled(true);
+            return;
+        }
+        moves.hurt();
         // 0.68 stands in for the Protection II on the visible armor.
         e.setDamage(e.getDamage() * (hard ? 0.65 : 0.8) * 0.68 * (state == State.EXHAUSTED ? 1.75 : 1.0));
         body.playHurtAnimation(0);

@@ -28,7 +28,7 @@ public final class ElijahPlugin extends JavaPlugin implements Listener {
         File file = new File(getDataFolder(), "temp.yml");
         for (Object o : YamlConfiguration.loadConfiguration(file).getList("blocks", List.of())) {
             if (o instanceof Location l && l.getWorld() != null
-                    && (l.getBlock().getType() == Material.ENDER_CHEST || l.getBlock().getType() == Material.BLACK_SHULKER_BOX)) {
+                    && (l.getBlock().getType() == Material.ENDER_CHEST || l.getBlock().getType() == Material.BLACK_SHULKER_BOX || l.getBlock().getType() == Material.WATER)) {
                 l.getBlock().setType(Material.AIR);
             }
         }
@@ -131,6 +131,22 @@ public final class ElijahPlugin extends JavaPlugin implements Listener {
     @EventHandler
     public void onTransform(EntityTransformEvent e) {
         if (fights.stream().anyMatch(f -> e.getEntity().equals(f.boss))) e.setCancelled(true);
+    }
+
+    // His clutch water does not spread and cannot be scooped up.
+    @EventHandler(ignoreCancelled = true)
+    public void onFlow(BlockFromToEvent e) {
+        if (temp.contains(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onScoop(PlayerBucketFillEvent e) {
+        if (temp.contains(e.getBlock().getLocation())) e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onFill(BlockPlaceEvent e) {
+        if (temp.contains(e.getBlock().getLocation())) e.setCancelled(true);
     }
 
     // Intro blocks cannot be taken, opened, blown up or pushed.
