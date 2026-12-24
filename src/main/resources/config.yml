@@ -3,6 +3,8 @@ damage-multiplier: 1.0
 drop-loot: true
 # Hard mode's final blast kills players within 30 blocks (never breaks blocks).
 blast-kills: true
+# Send his join, leave and chat lines to Discord through DiscordSRV.
+discord-relay: true
 # Upload eli.png to https://mineskin.org and paste the "value" and "signature" here.
 skin:
   value: ""
