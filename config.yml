@@ -1,0 +1,33 @@
+health: 100
+damage-multiplier: 1.0
+drop-loot: true
+# Hard mode's final blast kills players within 30 blocks (never breaks blocks).
+blast-kills: true
+# Send his join, leave and chat lines to Discord through DiscordSRV.
+discord-relay: true
+# Upload eli.png to https://mineskin.org and paste the "value" and "signature" here.
+skin:
+  value: ""
+  signature: ""
+# Eating and running comments: minimum gap for each, and the chance he bothers.
+taunts:
+  cooldown-seconds: 60
+  chance: 0.4
+# Edit any of these. {player} is the target's name.
+# totem and blast are said in order. The others pick one at random.
+lines:
+  join: ["yo {player}. heard you wanted a 1v1", "{player} let’s run it rn", "eyyy new server whatss littt", "{player} imma need those items gangy"]
+  ready: ["hollup lemme get my kit", "hollup limma get geared up rq", "imma need a few secs rq"]
+  start: ["ok. go", "aight im done, ur finna die", "imma need that armor set of urs actually"]
+  interrupted: ["ballrightttt, ur trolling", "bro u js rude asf for no reason"]
+  eating: ["W munches brodie", "W mukbang"]
+  running: ["fight back bruh", "im finna pack u up come back"]
+  win: ["gg u needa stop hitting the air", "gg ezzzzz {player}"]
+  lost: ["i guess bro ggs", "im lagging, my ping is high asf"]
+  dismissed: ["times up? rlly? i guess", "im out? see you later ig", "imma need that get back next time {player}", "mum’s calling for dinner, ttyl nub"]
+  dismissed_hard: ["BRO i was right there what are we doing bruh", "yo srly, i was about to end bruz career come on"]
+  fled: ["{player} combat logged, what are we doing bruh", "guess i win", "balllrighttt, combat log", "yo what", "wth bro i js kitted up for nothing"]
+  totem: ["bruh", "ion have a totem farm", "u know how hard it is to make a totem farm?", "imma need to slime u out now"]
+  potting: ["you got about ninety secs to kill me or this place goes with me gng"]
+  countdown: ["{seconds}."]
+  blast: ["ykw? everybody dying", "yep, everybody getting slimed out", "im dragging u to hell with me gng"]
