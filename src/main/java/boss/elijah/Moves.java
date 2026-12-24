@@ -3,6 +3,8 @@ package boss.elijah;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import org.bukkit.*;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.CrossbowMeta;
@@ -35,6 +37,7 @@ final class Moves {
     private Location cover;
     private int evade, windCool, escapeCool, shieldCool;
     private boolean threatened;
+    private int reactCool;
 
     Moves(Fight f) {
         this.f = f;
@@ -149,7 +152,7 @@ final class Moves {
         f.body.swingMainHand();
         sinceSwing = 0;
         boolean blocked = p.isBlocking();
-        f.strike(p, damage * f.hitMult(), 0.20);
+        f.strike(p, damage * f.hitMult(), 0);
         if (blocked) return;
         sinceLanded = 0;
         p.setVelocity(flat(p.getLocation()).normalize().multiply(knock).setY(knock > 1 ? 0.4 : 0.3));
@@ -168,6 +171,7 @@ final class Moves {
         guardCool--;
         guardRest--;
         windCool--;
+        reactCool--;
         escapeCool--;
         shieldCool--;
         stockCool--;
@@ -224,7 +228,7 @@ final class Moves {
         if (comboWind > 0) {
             if (--comboWind == 0) {
                 combo = 0;
-                if (dist <= 3.6) swing(target, 15.2, 1.1);
+                if (dist <= 3.6) swing(target, 8.0, 0.9);
             }
             return;
         }
@@ -249,7 +253,7 @@ final class Moves {
                     target.setCooldown(Material.SHIELD, 100);
                     target.getWorld().playSound(target.getLocation(), Sound.ITEM_SHIELD_BREAK, 1f, 1f);
                 }
-                swing(target, 9.0, 0.45);
+                swing(target, 6.0, 0.45);
                 axeOut = 0;
             }
             if (axeOut == 0) {
@@ -260,8 +264,8 @@ final class Moves {
         }
 
         if (guard > 0 || dist > 3.0 || !sees) return;
-        if (combo >= 2) {
-            comboWind = 14;
+        if (combo >= 3) {
+            comboWind = 20;
             f.voice("warning");
             return;
         }
@@ -269,9 +273,9 @@ final class Moves {
             boss.setVelocity(flat(target.getLocation()).normalize().multiply(0.2).setY(0.46));
             critCool = 60;
         }
-        if (sinceSwing >= 12) {
+        if (sinceSwing >= 18) {
             boolean crit = !boss.isOnGround() && boss.getVelocity().getY() < 0;
-            swing(target, (f.phaseTwo ? 9.0 : 8.0) * (crit ? 1.5 : 1.0), 0.45);
+            swing(target, (f.phaseTwo ? 6.0 : 5.0) * (crit ? 1.25 : 1.0), 0.45);
             combo++;
             f.hits++;
         }
@@ -305,10 +309,11 @@ final class Moves {
             threatened = false;
             return false;
         }
-        if (threatened) return false; // one reaction per dive, so a good player can bait it
+        if (threatened || reactCool > 0) return false; // one reaction per dive, so a good player can bait it
         threatened = true;
         ThreadLocalRandom r = ThreadLocalRandom.current();
-        if (r.nextDouble() < 0.15) return false; // sometimes he just misses it
+        reactCool = 100;
+        if (r.nextDouble() < 0.5) return false; // sometimes he just misses it
         if (bow != Bow.NONE) {
             bow = Bow.NONE;
             stocking = false;
@@ -412,9 +417,7 @@ final class Moves {
         double hp = boss.getHealth() / f.maxHealth();
         ThreadLocalRandom r = ThreadLocalRandom.current();
         if (!((unload && stock > 0) || stock >= 5 || close >= 30 || far >= 40 || hp < 0.35 || r.nextDouble() < (f.phaseTwo ? 0.02 : 0.01))) return false;
-        boolean room = true;
-        for (int y = 2; y <= 24; y++) room &= boss.getLocation().add(0, y, 0).getBlock().isPassable();
-        air = room && dist >= 6 && close < 30 && r.nextDouble() < (f.phaseTwo ? 0.55 : 0.35);
+        air = false; // no flying shot on a server
         close = 0;
         far = 0;
         bowTicks = 0;
@@ -503,8 +506,8 @@ final class Moves {
                     stall--;
                     return;
                 }
-                chain = Math.min(stock, 4);
-                chainGap = 5;
+                chain = Math.min(stock, 2);
+                chainGap = 16;
                 chainTotal = chain + 1;
                 fire(target, (air ? 16.0 : damageAt(dist)) * chainFactor(chainTotal));
                 hold(chain > 0);
@@ -516,7 +519,7 @@ final class Moves {
                     if (--chainGap <= 0) {
                         chain--;
                         stock--;
-                        chainGap = 5;
+                        chainGap = 16;
                         fire(target, (air ? 16.0 : damageAt(dist)) * chainFactor(chainTotal));
                         hold(chain > 0);
                         bowTicks = 0;
@@ -526,7 +529,7 @@ final class Moves {
                 if (bowTicks < 13) return;
                 unload = ThreadLocalRandom.current().nextBoolean();
                 bow = Bow.NONE;
-                bowCool = boss.getHealth() / f.maxHealth() < 0.35 || f.phaseTwo ? 90 : 130;
+                bowCool = boss.getHealth() / f.maxHealth() < 0.35 || f.phaseTwo ? 160 : 200;
                 if (air) {
                     boss.setGravity(true);
                     f.dive();
@@ -612,7 +615,9 @@ final class Moves {
                 w.playSound(p.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.4f, 0.9f);
                 continue;
             }
-            p.damage((p.equals(r.target) ? r.damage : r.damage * 0.6) * f.hitMult());
+            if (!f.canHit(p)) continue;
+            p.damage((p.equals(r.target) ? r.damage : r.damage * 0.6) * 0.35 * f.hitMult(),
+                DamageSource.builder(DamageType.FIREWORKS).build()); // armor and Resistance both count
             p.setVelocity(p.getVelocity().add(new Vector(0, 0.25, 0)));
         }
     }

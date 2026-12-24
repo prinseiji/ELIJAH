@@ -12,7 +12,6 @@ import org.bukkit.block.Block;
 import org.bukkit.block.Lidded;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.boss.*;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
 import org.bukkit.event.entity.*;
@@ -25,7 +24,10 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
+import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /** One Elijah fight. Numbers come from the mod's Tuning.java unless noted. */
 final class Fight {
@@ -33,7 +35,7 @@ final class Fight {
 
     private final ElijahPlugin plugin;
     final Zombie boss;
-    private final BossBar bar = Bukkit.createBossBar("xX_ELIJ4H_Xx", BarColor.BLUE, BarStyle.SOLID);
+    private final Hud hud = new Hud();
     private final List<Mark> marks = new ArrayList<>();
     private State state = State.SWORD;
     final UUID targetId;
@@ -441,12 +443,13 @@ final class Fight {
     private void cleanup() {
         stopMusic();
         moves.cleanup();
+        if (mark != null) mark.remove();
         if (water != null) plugin.unplace(water);
         water = null;
         clearBlocks();
         fakes.forEach(e -> { plugin.props.remove(e.getUniqueId()); e.remove(); });
         fakes.clear();
-        bar.removeAll();
+        hud.clear();
         body.remove();
     }
 
@@ -465,14 +468,12 @@ final class Fight {
             return false;
         }
         music(target);
-        bar.removeAll();
-        nearby(48).forEach(bar::addPlayer);
-        bar.setTitle(name() + (moves.stock() > 0 ? "  " + "✦".repeat(moves.stock()) : ""));
-        bar.setProgress(Math.clamp(boss.getHealth() / boss.getAttribute(Attribute.MAX_HEALTH).getValue(), 0.0, 1.0));
+        hud.update(nearby(48), name(), phaseTwo, boss.getHealth() / maxHealth(), moves.stock(), boss.getLocation(), boss.getTicksLived());
         boss.setFireTicks(0);
         body.setFireTicks(0);
         moves.tickRockets();
         tickWater();
+        mark();
         outline();
         sync();
         timer++;
@@ -514,9 +515,9 @@ final class Fight {
                     hold(Material.GOLDEN_APPLE);
                     boss.setAI(false);
                     go(State.EATING);
-                } else if (!moves.busy() && (timer >= (phaseTwo ? 110 : 220) || hits >= (phaseTwo ? 2 : 4))) {
+                } else if (!moves.busy() && (timer >= (phaseTwo ? 180 : 280) || hits >= (phaseTwo ? 4 : 5))) {
                     stun = ThreadLocalRandom.current().nextFloat() < (target.isBlocking() ? 0.7f : phaseTwo ? 0.6f : 0.35f);
-                    burst = stun && ThreadLocalRandom.current().nextFloat() < 0.3f;
+                    burst = stun && ThreadLocalRandom.current().nextFloat() < 0.1f;
                     slamsLeft = burst ? 3 : 1;
                     windup();
                 } else {
@@ -609,6 +610,37 @@ final class Fight {
         if (!team.hasEntity(body)) team.addEntity(body);
     }
 
+    private ItemDisplay mark;
+
+    /** The mod's turning target under a stun slam (Java only; everyone still gets the red ring). */
+    private void mark() {
+        if (!stun || (state != State.WINDUP && state != State.AIR)) {
+            if (mark != null) mark.remove();
+            mark = null;
+            return;
+        }
+        Location at = boss.getLocation();
+        for (int i = 0; i < 30 && at.getBlock().getRelative(0, -1, 0).isPassable(); i++) at.subtract(0, 1, 0);
+        at.setY(Math.floor(at.getY()) + 0.05);
+        at.setYaw(0);
+        at.setPitch(0);
+        if (mark == null || !mark.isValid()) {
+            ItemStack stack = new ItemStack(Material.PAPER);
+            ItemMeta meta = stack.getItemMeta();
+            meta.setItemModel(new NamespacedKey("elijah", "stun_mark"));
+            stack.setItemMeta(meta);
+            mark = at.getWorld().spawn(at, ItemDisplay.class, m -> {
+                m.setPersistent(false);
+                m.setItemStack(stack);
+                m.setBrightness(new Display.Brightness(15, 15));
+                m.setTeleportDuration(1);
+            });
+        }
+        mark.teleport(at);
+        mark.setTransformation(new Transformation(new Vector3f(),
+            new Quaternionf().rotateY(boss.getTicksLived() * 0.08f), new Vector3f(6, 1, 6), new Quaternionf()));
+    }
+
     private void go(State next) {
         if (next != State.SWORD && next != State.AIR) moves.reset();
         state = next;
@@ -670,7 +702,7 @@ final class Fight {
                 p.clearActiveItem();
                 p.setCooldown(Material.SHIELD, 100);
             }
-            strike(p, damage, 0.38);
+            strike(p, damage * 0.8, 0.38);
             connected = true;
             Vector push = p.getLocation().toVector().subtract(boss.getLocation().toVector()).setY(0);
             if (push.lengthSquared() > 0.01) p.setVelocity(push.normalize().multiply(1.1).setY(0.4));
@@ -729,9 +761,19 @@ final class Fight {
     }
 
     private double intended, pierce;
+    private final Map<UUID, Integer> lastHit = new HashMap<>();
+
+    /** At least 16 ticks between any two of his hits on a player, so nothing can stack. */
+    boolean canHit(Player p) {
+        int now = Bukkit.getCurrentTick();
+        if (now - lastHit.getOrDefault(p.getUniqueId(), -100) < 16) return false;
+        lastHit.put(p.getUniqueId(), now);
+        return true;
+    }
 
     /** A hit for a set amount on any difficulty, ignoring part of the armor like Breach. */
     void strike(Player p, double damage, double ignore) {
+        if (!canHit(p)) return;
         intended = damage;
         pierce = ignore;
         p.damage(damage, boss);
@@ -742,9 +784,20 @@ final class Fight {
     void onAttack(EntityDamageByEntityEvent e) {
         if (intended <= 0) return;
         e.setDamage(intended);
-        if (e.isApplicable(EntityDamageEvent.DamageModifier.ARMOR)) {
-            e.setDamage(EntityDamageEvent.DamageModifier.ARMOR,
-                e.getDamage(EntityDamageEvent.DamageModifier.ARMOR) * (1 - pierce));
+        if (pierce > 0 && e.isApplicable(EntityDamageEvent.DamageModifier.ARMOR)) {
+            double armor = e.getDamage(EntityDamageEvent.DamageModifier.ARMOR); // negative
+            double after = e.getDamage(EntityDamageEvent.DamageModifier.BASE) + armor;
+            if (e.isApplicable(EntityDamageEvent.DamageModifier.BLOCKING)) {
+                after += e.getDamage(EntityDamageEvent.DamageModifier.BLOCKING);
+            }
+            if (after <= 0) return;
+            // Resistance and Protection were worked out before piercing, so scale them to match.
+            double factor = (after - armor * pierce) / after;
+            e.setDamage(EntityDamageEvent.DamageModifier.ARMOR, armor * (1 - pierce));
+            for (EntityDamageEvent.DamageModifier later : new EntityDamageEvent.DamageModifier[] {
+                    EntityDamageEvent.DamageModifier.RESISTANCE, EntityDamageEvent.DamageModifier.MAGIC}) {
+                if (e.isApplicable(later)) e.setDamage(later, e.getDamage(later) * factor);
+            }
         }
     }
 
@@ -800,8 +853,6 @@ final class Fight {
         boss.setHealth(boss.getAttribute(Attribute.MAX_HEALTH).getValue() * healthFraction);
         boss.customName(Component.text("Elijah"));
         body.customName(Component.text("Elijah"));
-        bar.setTitle("Elijah");
-        bar.setColor(BarColor.PURPLE);
         boss.getWorld().playSound(boss.getLocation(), Sound.ITEM_TOTEM_USE, 2f, 0.8f);
     }
 
